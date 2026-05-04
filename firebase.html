@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ultimate Smart Parking</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;500;700&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/html5-qrcode"></script>
+
+<style>
+body {
+    font-family: 'Poppins', sans-serif;
+    background: linear-gradient(135deg,#1f1c2c,#928dab);
+    color: white;
+    text-align: center;
+}
+.light { background:white; color:black; }
+
+.hidden { display:none; }
+
+button, input {
+    padding:10px;
+    margin:10px;
+    border-radius:10px;
+    border:none;
+}
+
+.parking {
+    display:grid;
+    grid-template-columns: repeat(auto-fit, minmax(70px,1fr));
+    gap:10px;
+    justify-content:center;
+}
+
+.slot {
+    height:80px;
+    border-radius:10px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    flex-direction:column;
+    cursor:pointer;
+}
+
+.free { background:green; }
+.occupied { background:red; }
+
+</style>
+</head>
+
+<body>
+
+<!-- LOGIN -->
+<div id="loginPage">
+<h2>🚗 Smart Parking</h2>
+<input type="text" id="username" placeholder="Enter Username">
+<button onclick="login()">Login</button>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashboard" class="hidden">
+
+<h2>🚗 Dashboard</h2>
+<button onclick="logout()">Logout</button>
+<button onclick="toggleTheme()">🌗 Mode</button>
+
+<p id="roleText"></p>
+<p>💰 Revenue: <span id="revenue">₹0</span></p>
+
+<button onclick="autoBook()">🚀 Auto Book</button>
+<button onclick="startScanner()">📷 Scan QR</button>
+
+<div id="reader" style="width:300px;margin:auto;"></div>
+
+<div id="parkingLot" class="parking"></div>
+
+</div>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-database-compat.js"></script>
+
+<script>
+
+const firebaseConfig = {
+  apiKey: "AIzaSyAfWa1KNMu9jXilNDUdI1yp0vU7C98iwVc",
+  authDomain: "parking-system-ed60c.firebaseapp.com",
+  projectId: "parking-system-ed60c",
+  storageBucket: "parking-system-ed60c.firebasestorage.app",
+  messagingSenderId: "252078567204",
+  appId: "1:252078567204:web:2e1d3a211c4303b4454db1"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+let slots = [];
+let usage = new Array(15).fill(0);
+let revenue = 0;
+let isAdmin = false;
+const RATE = 10;
+
+// LOGIN
+function login(){
+    let user = username.value;
+    if(!user) return alert("Enter username");
+    localStorage.setItem("user", user);
+    showDashboard();
+}
+
+function logout(){
+    localStorage.removeItem("user");
+    showLogin();
+}
+
+function showDashboard(){
+    loginPage.classList.add("hidden");
+    dashboard.classList.remove("hidden");
+    isAdmin = localStorage.getItem("user")==="admin";
+    roleText.innerText = isAdmin ? "👨‍💼 Admin" : "👤 User";
+}
+
+function showLogin(){
+    loginPage.classList.remove("hidden");
+    dashboard.classList.add("hidden");
+}
+
+// NOTIFICATION
+function notify(msg){
+    let n=document.createElement("div");
+    n.innerText=msg;
+    n.style="position:fixed;top:20px;right:20px;background:#00c6ff;padding:10px;border-radius:10px;";
+    document.body.appendChild(n);
+    setTimeout(()=>n.remove(),2000);
+}
+
+// REALTIME
+db.ref("parkingSlots").on("value",(snap)=>{
+    slots=snap.val()||initSlots();
+    render();
+});
+
+function initSlots(){
+    let arr=[];
+    for(let i=0;i<15;i++){
+        arr.push({status:"free",startTime:null});
+    }
+    return arr;
+}
+
+// RENDER
+function render(){
+    parkingLot.innerHTML="";
+    slots.forEach((s,i)=>{
+        let div=document.createElement("div");
+        div.className="slot "+s.status;
+
+        let time="";
+        if(s.status==="occupied"){
+            let min=Math.floor((Date.now()-s.startTime)/60000);
+            time=min+"m";
+        }
+
+        div.innerHTML=`🚘 ${i+1}<br>${time}`;
+        div.onclick=()=>handleSlot(i);
+        parkingLot.appendChild(div);
+    });
+}
+
+// HANDLE SLOT
+function handleSlot(i){
+    let s=slots[i];
+
+    if(s.status==="free"){
+        if(!confirm(`Pay ₹${RATE}?`))return;
+        notify("Payment Success");
+
+        slots[i]={status:"occupied",startTime:Date.now()};
+        usage[i]++;
+        db.ref("parkingSlots").set(slots);
+    }
+    else{
+        let min=Math.ceil((Date.now()-s.startTime)/60000);
+        let bill=min*RATE;
+
+        if(!confirm(`Exit?\n₹${bill}`))return;
+
+        notify("Payment Done");
+        alert(`Receipt\n₹${bill}`);
+
+        revenue+=bill;
+        document.getElementById("revenue").innerText="₹"+revenue;
+
+        slots[i]={status:"free",startTime:null};
+        db.ref("parkingSlots").set(slots);
+    }
+}
+
+// AUTO BOOK (SMART)
+function autoBook(){
+    let idx=usage.indexOf(Math.min(...usage));
+    handleSlot(idx);
+}
+
+// QR
+function startScanner(){
+    const scanner=new Html5Qrcode("reader");
+    scanner.start({facingMode:"environment"},{fps:10,qrbox:250},
+    (txt)=>{
+        let i=parseInt(txt.replace("SLOT_",""))-1;
+        if(!isNaN(i)) handleSlot(i);
+        scanner.stop();
+    });
+}
+
+// THEME
+function toggleTheme(){
+    document.body.classList.toggle("light");
+}
+
+// AUTO LOGIN
+if(localStorage.getItem("user")) showDashboard();
+else showLogin();
+
+</script>
+
+</body>
+</html>
